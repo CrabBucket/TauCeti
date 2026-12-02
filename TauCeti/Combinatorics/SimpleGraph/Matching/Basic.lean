@@ -37,7 +37,11 @@ Mathlib's `SimpleGraph.vertexCoverNum`:
   pairs of matchings of `G` and `H` (`SimpleGraph.isMatching_subgraphSumEquiv_symm_iff`), and the
   matchings of an induced graph `G.induce s` are the matchings of `G` with vertices in `s`
   (`SimpleGraph.isMatching_subgraphInduceEquiv_iff`). These are packaged as the equivalences
-  `SimpleGraph.matchingSumEquiv` and `SimpleGraph.matchingInduceEquiv` between types of matchings.
+  `SimpleGraph.matchingSumEquiv` and `SimpleGraph.matchingInduceEquiv` between types of matchings,
+  alongside `SimpleGraph.matchingDeleteEdgesEquiv` (matchings of `G.deleteEdges s` are matchings of
+  `G` disjoint from `s`) and `SimpleGraph.matchingAdjEquiv` (matchings of `G` containing an edge
+  `uv` correspond to matchings avoiding `{u, v}`, via
+  `SimpleGraph.Subgraph.IsMatching.deleteVerts_pair`).
 * The matching number `SimpleGraph.matchingNum G : ℕ∞` is the supremum of `M.edgeSet.encard` over
   all matchings `M : G.Subgraph`. Every simple graph with finite matching number admits a matching
   attaining `G.matchingNum` (`SimpleGraph.matchingNum_exists`) and a maximal matching
@@ -368,6 +372,27 @@ theorem IsMatching.verts_superset_iff_ncard_edgeSet_eq {L R : Set V}
   exact ⟨fun h ↦ by rw [inter_eq_right.2 h],
     fun h ↦ eq_of_subset_of_ncard_le inter_subset_right h.ge hL ▸ inter_subset_left⟩
 
+/-- Deleting a set `s` of vertices from a matching `M` yields a matching if and only if no edge of
+`M` joins a vertex outside `s` to a vertex in `s`. -/
+theorem IsMatching.deleteVerts_iff {s : Set V} (hM : M.IsMatching) :
+    (M.deleteVerts s).IsMatching ↔ ∀ ⦃x y⦄, M.Adj x y → x ∉ s → y ∉ s := by
+  refine ⟨fun h x y hxy hx hy ↦ ?_, fun h x hx ↦ ?_⟩
+  · obtain ⟨z, hz, -⟩ := h ⟨hxy.fst_mem, hx⟩
+    rw [deleteVerts_adj] at hz
+    exact hz.2.2.2.1 (hM.eq_of_adj_left hz.2.2.2.2 hxy ▸ hy)
+  · obtain ⟨y, hxy, hyu⟩ := hM hx.1
+    refine ⟨y, deleteVerts_adj.2 ⟨hx.1, hx.2, hxy.snd_mem, h hxy hx.2, hxy⟩, fun z hz ↦ ?_⟩
+    exact hyu z (deleteVerts_adj.1 hz).2.2.2.2
+
+/-- Deleting the two endpoints of an edge of a matching yields a matching. -/
+theorem IsMatching.deleteVerts_pair {u v : V} (hM : M.IsMatching) (huv : M.Adj u v) :
+    (M.deleteVerts {u, v}).IsMatching := by
+  refine hM.deleteVerts_iff.2 fun x y hxy hx hy ↦ hx ?_
+  rcases Set.mem_insert_iff.1 hy with rfl | hy'
+  · simp [hM.eq_of_adj_left hxy.symm huv]
+  · rw [Set.mem_singleton_iff.1 hy'] at hxy
+    simp [hM.eq_of_adj_left hxy.symm huv.symm]
+
 end Subgraph
 
 /-- A graph on an odd number of vertices has no perfect matching. -/
@@ -445,6 +470,127 @@ def matchingInduceEquiv (G : SimpleGraph V) (s : Set V) :
     exact M.val.property⟩
   left_inv M := Subtype.ext ((G.subgraphInduceEquiv s).symm_apply_apply M.val)
   right_inv M := by simp only [Equiv.apply_symm_apply]
+
+/-- The matchings of `G.deleteEdges s` correspond to the matchings of `G` whose edge set is
+disjoint from `s`, by mapping along `Hom.ofLE (G.deleteEdges_le s)`. -/
+def matchingDeleteEdgesEquiv (G : SimpleGraph V) (s : Set (Sym2 V)) :
+    {M : (G.deleteEdges s).Subgraph // M.IsMatching} ≃
+      {M : {M : G.Subgraph // M.IsMatching} // Disjoint M.val.edgeSet s} where
+  toFun M := ⟨⟨M.val.map (Hom.ofLE (G.deleteEdges_le s)),
+    M.property.map_ofLE (G.deleteEdges_le s)⟩, by
+    simpa [Subgraph.edgeSet_map] using
+      disjoint_sdiff_left.mono_left ((G.edgeSet_deleteEdges s) ▸ M.val.edgeSet_subset)⟩
+  invFun M := ⟨M.val.val.comap (Hom.ofLE (G.deleteEdges_le s)), fun v hv ↦ by
+    have hadj {x y : V} :
+        (M.val.val.comap (Hom.ofLE (G.deleteEdges_le s))).Adj x y ↔ M.val.val.Adj x y :=
+      ⟨fun h ↦ h.2, fun h ↦ ⟨G.deleteEdges_adj.2 ⟨M.val.val.adj_sub h,
+        M.property.notMem_of_mem_left (M.val.val.mem_edgeSet.2 h)⟩, h⟩⟩
+    simpa only [Subgraph.comap_verts, Hom.coe_ofLE, preimage_id', hadj] using M.val.property hv⟩
+  left_inv M := by
+    ext x y
+    · simp
+    · simp only [Subgraph.comap_adj, Subgraph.map_adj, Hom.coe_ofLE, id_eq, Relation.Map,
+        exists_eq_right_right, exists_eq_right, and_iff_right_iff_imp]
+      exact M.val.adj_sub
+  right_inv M := by
+    ext x y
+    · simp
+    · simp only [Subgraph.map_adj, Subgraph.comap_adj, Hom.coe_ofLE, id_eq, Relation.Map,
+        exists_eq_right_right, exists_eq_right, and_iff_right_iff_imp]
+      exact fun h ↦ G.deleteEdges_adj.2 ⟨M.val.val.adj_sub h,
+        M.property.notMem_of_mem_left (M.val.val.mem_edgeSet.2 h)⟩
+
+/-- Forward action of `SimpleGraph.matchingDeleteEdgesEquiv` on the underlying subgraph. -/
+@[simp]
+theorem matchingDeleteEdgesEquiv_apply_coe_coe {s : Set (Sym2 V)}
+    (M : {M : (G.deleteEdges s).Subgraph // M.IsMatching}) :
+    (G.matchingDeleteEdgesEquiv s M).val.val = M.val.map (Hom.ofLE (G.deleteEdges_le s)) :=
+  (rfl)
+
+/-- Inverse action of `SimpleGraph.matchingDeleteEdgesEquiv` on the underlying subgraph. -/
+@[simp]
+theorem matchingDeleteEdgesEquiv_symm_apply_coe {s : Set (Sym2 V)}
+    (M : {M : {M : G.Subgraph // M.IsMatching} // Disjoint M.val.edgeSet s}) :
+    ((G.matchingDeleteEdgesEquiv s).symm M).val =
+      M.val.val.comap (Hom.ofLE (G.deleteEdges_le s)) :=
+  (rfl)
+
+/-- For an edge `uv` of `G`, adjoining `G.subgraphOfAdj h` gives an equivalence between the
+matchings of `G` avoiding `{u, v}` and the matchings of `G` containing the edge `uv`, with inverse
+deleting the vertices `u` and `v`. -/
+def matchingAdjEquiv {u v : V} (h : G.Adj u v) :
+    {N : {M : G.Subgraph // M.IsMatching} // N.val.verts ⊆ ({u, v}ᶜ : Set V)} ≃
+      {M : {M : G.Subgraph // M.IsMatching} // M.val.Adj u v} where
+  toFun N := ⟨⟨N.val.val ⊔ G.subgraphOfAdj h,
+    N.val.property.sup (.subgraphOfAdj h) (by
+      rw [N.val.property.support_eq_verts, support_subgraphOfAdj]
+      exact Set.subset_compl_iff_disjoint_right.1 N.property)⟩,
+    (G.subgraphOfAdj_le_iff h _).1 le_sup_right⟩
+  invFun M := ⟨⟨M.val.val.deleteVerts {u, v},
+    M.val.property.deleteVerts_pair M.property⟩, by
+    rw [Subgraph.deleteVerts_verts]
+    exact fun _ hx ↦ hx.2⟩
+  left_inv N := by
+    ext x y
+    · have hx : x ∈ N.val.val.verts → x ∉ ({u, v} : Set V) := fun hm ↦ N.property hm
+      simp only [Subgraph.deleteVerts_verts, Subgraph.verts_sup, subgraphOfAdj_verts,
+        Set.mem_sdiff, Set.mem_union]
+      tauto
+    · simp only [Subgraph.deleteVerts_adj, Subgraph.verts_sup, subgraphOfAdj_verts,
+        Subgraph.sup_adj, subgraphOfAdj_adj]
+      refine ⟨fun hxy ↦ hxy.2.2.2.2.resolve_right ?_, fun hxy ↦
+        ⟨Or.inl hxy.fst_mem, N.property hxy.fst_mem, Or.inl hxy.snd_mem,
+          N.property hxy.snd_mem, Or.inl hxy⟩⟩
+      rintro hpair
+      rcases Sym2.eq_iff.1 hpair with ⟨rfl, -⟩ | ⟨-, rfl⟩ <;> simp at hxy
+  right_inv M := by
+    ext x y
+    · have hu : u ∈ M.val.val.verts := M.property.fst_mem
+      have hv : v ∈ M.val.val.verts := M.property.snd_mem
+      simp only [Subgraph.verts_sup, Subgraph.deleteVerts_verts, subgraphOfAdj_verts,
+        Set.mem_union, Set.mem_sdiff, Set.mem_insert_iff, Set.mem_singleton_iff]
+      grind
+    · simp only [Subgraph.sup_adj, Subgraph.deleteVerts_adj, subgraphOfAdj_adj]
+      refine ⟨fun hxy ↦ hxy.elim (fun h' ↦ h'.2.2.2.2) fun hpair ↦ ?_, fun hxy ↦ ?_⟩
+      · rcases Sym2.eq_iff.1 hpair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact M.property
+        · exact M.property.symm
+      · have hpair {a b : V} (hab : M.val.val.Adj a b) (ha : a ∈ ({u, v} : Set V)) :
+            s(u, v) = s(a, b) := by
+          rcases Set.mem_insert_iff.1 ha with rfl | ha'
+          · rw [M.val.property.eq_of_adj_left hab M.property]
+          · rw [Set.mem_singleton_iff.1 ha'] at hab ⊢
+            rw [M.val.property.eq_of_adj_left hab M.property.symm, Sym2.eq_swap]
+        by_cases hx : x ∈ ({u, v} : Set V)
+        · exact Or.inr (hpair hxy hx)
+        · by_cases hy : y ∈ ({u, v} : Set V)
+          · exact Or.inr ((hpair hxy.symm hy).trans Sym2.eq_swap)
+          · exact Or.inl ⟨hxy.fst_mem, hx, hxy.snd_mem, hy, hxy⟩
+
+/-- Forward action of `SimpleGraph.matchingAdjEquiv` on the underlying subgraph. -/
+@[simp]
+theorem matchingAdjEquiv_apply_coe_coe {u v : V} (h : G.Adj u v)
+    (N : {N : {M : G.Subgraph // M.IsMatching} // N.val.verts ⊆ ({u, v}ᶜ : Set V)}) :
+    (matchingAdjEquiv h N).val.val = N.val.val ⊔ G.subgraphOfAdj h :=
+  (rfl)
+
+/-- Inverse action of `SimpleGraph.matchingAdjEquiv` on the underlying subgraph. -/
+@[simp]
+theorem matchingAdjEquiv_symm_apply_coe_coe {u v : V} (h : G.Adj u v)
+    (M : {M : {M : G.Subgraph // M.IsMatching} // M.val.Adj u v}) :
+    ((matchingAdjEquiv h).symm M).val.val = M.val.val.deleteVerts {u, v} :=
+  (rfl)
+
+/-- Adjoining the edge `uv` to a finite matching avoiding `{u, v}` increases its edge count by
+one. -/
+theorem ncard_edgeSet_matchingAdjEquiv {u v : V} (h : G.Adj u v)
+    (N : {N : {M : G.Subgraph // M.IsMatching} // N.val.verts ⊆ ({u, v}ᶜ : Set V)})
+    (hfin : N.val.val.edgeSet.Finite := by toFinite_tac) :
+    (matchingAdjEquiv h N).val.val.edgeSet.ncard = N.val.val.edgeSet.ncard + 1 := by
+  rw [matchingAdjEquiv_apply_coe_coe, Subgraph.edgeSet_sup, edgeSet_subgraphOfAdj,
+    union_singleton, Set.ncard_insert_of_notMem _ hfin]
+  intro hmem
+  exact N.property ((N.val.val.mem_edgeSet.1 hmem).fst_mem) (by simp)
 
 /-- Every neighbour of a vertex outside a vertex cover `C` belongs to `C`. -/
 theorem IsVertexCover.biUnion_neighborSet_sdiff_subset {C : Set V}

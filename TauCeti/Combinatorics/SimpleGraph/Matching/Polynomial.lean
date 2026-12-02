@@ -55,11 +55,17 @@ relative of the characteristic polynomial of the adjacency matrix, and for fores
   the matchings `M` of `G`.
 * `SimpleGraph.matchingPolynomial_induce`: `μ(G.induce s)` is the sum of
   `(-1)^|M| x^(|s| - 2|M|)` over the matchings `M` of `G` whose vertices lie in `s`.
+* `SimpleGraph.matchingPolynomial_deleteEdges`: `μ(G.deleteEdges s)` is the sum of
+  `(-1)^|M| x^(n - 2|M|)` over the matchings `M` of `G` whose edge set is disjoint from `s`.
 * `SimpleGraph.matchingPolynomial_sum`: `μ` is multiplicative on disjoint unions,
-  `μ(G ⊕g H) = μ(G) μ(H)` (Godsil, Theorem 2.1 (a)).
+  `μ(G ⊕g H) = μ(G) μ(H)` (Godsil, Theorem 2.1 (a)), since a matching of `G ⊕g H` is a pair of
+  matchings of `G` and of `H`.
+* `SimpleGraph.matchingPolynomial_eq_deleteEdges_sub`: the edge deletion recursion
+  `μ(G) = μ(G - uv) - μ(G - u - v)` for an edge `uv` of `G` (Godsil, Theorem 2.1 (b)).
+* `SimpleGraph.matchingPolynomial_eq_X_mul_sub_sum`: the vertex deletion recursion
+  `μ(G) = x μ(G - v) - Σ_(w ~ v) μ(G - v - w)` for a vertex `v` of `G` (Godsil, Theorem 2.1 (c)).
 * `SimpleGraph.derivative_matchingPolynomial`: the derivative of `μ(G)` is `Σ_v μ(G - v)`, where
-  `G - v` is `G.induce {v}ᶜ` (Godsil, Theorem 2.1 (d)). Both follow by regrouping the sum over
-  matchings: a matching of `G ⊕g H` is a pair of matchings, and a matching of `G` with `k` edges
+  `G - v` is `G.induce {v}ᶜ` (Godsil, Theorem 2.1 (d)), since a matching of `G` with `k` edges
   misses exactly `n - 2k` vertices.
 
 ## References
@@ -352,6 +358,96 @@ theorem derivative_matchingPolynomial [Fintype V] (G : SimpleGraph V) :
     map_natCast, show Nat.card V - 1 - 2 * M.val.edgeSet.ncard =
       Nat.card V - 2 * M.val.edgeSet.ncard - 1 by omega]
   ring
+
+/-! ### Deletion recursions -/
+
+/-- The matching polynomial of `G.deleteEdges s` as a sum over the matchings `M` of `G` whose edge
+set is disjoint from `s`. -/
+theorem matchingPolynomial_deleteEdges [Finite V] (G : SimpleGraph V) (s : Set (Sym2 V)) :
+    (G.deleteEdges s).matchingPolynomial =
+      ∑ᶠ (M : {M : G.Subgraph // M.IsMatching}) (_ : Disjoint M.val.edgeSet s),
+        C ((-1) ^ M.val.edgeSet.ncard) * X ^ (Nat.card V - 2 * M.val.edgeSet.ncard) := by
+  rw [← finsum_subtype_eq_finsum_cond, ← finsum_comp_equiv (G.matchingDeleteEdgesEquiv s),
+    matchingPolynomial_eq_finsum]
+  exact finsum_congr fun M ↦ by simp
+
+/-- The contribution to `G.matchingPolynomial` from matchings containing an edge `uv` is minus the
+matching polynomial of `G - u - v`. -/
+private theorem finsum_isMatching_adj_eq_neg [Finite V] (G : SimpleGraph V) {u v : V}
+    (h : G.Adj u v) :
+    (∑ᶠ (M : {M : G.Subgraph // M.IsMatching}) (_ : M.val.Adj u v),
+      C ((-1) ^ M.val.edgeSet.ncard) * X ^ (Nat.card V - 2 * M.val.edgeSet.ncard)) =
+      -(G.induce ({u, v}ᶜ : Set V)).matchingPolynomial := by
+  classical
+  have := Fintype.ofFinite {M : G.Subgraph // M.IsMatching}
+  have hcard : ({u, v}ᶜ : Set V).ncard = Nat.card V - 2 := by
+    rw [Set.ncard_compl, Set.ncard_pair h.ne]
+  rw [← finsum_subtype_eq_finsum_cond, matchingPolynomial_induce,
+    ← finsum_subtype_eq_finsum_cond, finsum_eq_sum_of_fintype, finsum_eq_sum_of_fintype,
+    ← Finset.sum_neg_distrib]
+  refine (Fintype.sum_equiv (matchingAdjEquiv h) _ _ fun N ↦ ?_).symm
+  have hexp : Nat.card V - 2 * (N.val.val.edgeSet.ncard + 1) =
+      Nat.card V - 2 - 2 * N.val.val.edgeSet.ncard := by omega
+  rw [ncard_edgeSet_matchingAdjEquiv, hcard, hexp, pow_succ, C_mul, C_neg, C_1]
+  ring
+
+/-- **Edge deletion recursion** for the matching polynomial (Godsil, Theorem 2.1 (b)): for every
+edge `uv` of `G`, `μ(G) = μ(G - uv) - μ(G - u - v)`, where `G - uv` deletes the edge `uv` and
+`G - u - v` deletes both of its endpoints. -/
+theorem matchingPolynomial_eq_deleteEdges_sub [Finite V] (G : SimpleGraph V) {u v : V}
+    (h : G.Adj u v) :
+    G.matchingPolynomial =
+      (G.deleteEdges {s(u, v)}).matchingPolynomial -
+        (G.induce ({u, v}ᶜ : Set V)).matchingPolynomial := by
+  classical
+  have := Fintype.ofFinite {M : G.Subgraph // M.IsMatching}
+  rw [sub_eq_add_neg, ← finsum_isMatching_adj_eq_neg G h, matchingPolynomial_deleteEdges,
+    matchingPolynomial_eq_finsum]
+  simp only [finsum_eq_if, finsum_eq_sum_of_fintype, Set.disjoint_singleton_right,
+    Subgraph.mem_edgeSet]
+  rw [← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun M _ ↦ ?_
+  by_cases hadj : M.val.Adj u v <;> simp [hadj]
+
+/-- **Vertex deletion recursion** for the matching polynomial (Godsil, Theorem 2.1 (c)): for every
+vertex `v` of `G`, `μ(G) = x μ(G - v) - Σ_(w ~ v) μ(G - v - w)`. -/
+theorem matchingPolynomial_eq_X_mul_sub_sum [Finite V] (G : SimpleGraph V) (v : V)
+    [Fintype (G.neighborSet v)] :
+    G.matchingPolynomial =
+      X * (G.induce ({v}ᶜ : Set V)).matchingPolynomial -
+        ∑ w ∈ G.neighborFinset v, (G.induce ({v, w}ᶜ : Set V)).matchingPolynomial := by
+  classical
+  have := Fintype.ofFinite {M : G.Subgraph // M.IsMatching}
+  have : Nonempty V := ⟨v⟩
+  have hncard : ({v}ᶜ : Set V).ncard = Nat.card V - 1 := by
+    rw [Set.ncard_compl, Set.ncard_singleton]
+  rw [sub_eq_add_neg, ← Finset.sum_neg_distrib,
+    Finset.sum_congr rfl fun w hw ↦
+      (finsum_isMatching_adj_eq_neg G ((G.mem_neighborFinset (v := v) w).1 hw)).symm,
+    matchingPolynomial_induce, matchingPolynomial_eq_finsum]
+  simp only [finsum_eq_if, finsum_eq_sum_of_fintype, Set.subset_compl_singleton_iff, hncard]
+  rw [Finset.mul_sum, Finset.sum_comm, ← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun M _ ↦ ?_
+  by_cases hv : v ∈ M.val.verts
+  · obtain ⟨w₀, hw₀, huniq⟩ := M.property hv
+    rw [ite_eq_right (not_not.2 hv), mul_zero, zero_add,
+      Finset.sum_eq_single w₀
+        (fun w _ hne ↦ ite_eq_right fun hvw ↦ hne (huniq w hvw))
+        (fun hmem ↦ absurd ((G.mem_neighborFinset (v := v) w₀).2 (M.val.adj_sub hw₀)) hmem),
+      ite_eq_left hw₀]
+  · have hzero : (∑ w ∈ G.neighborFinset v,
+        if M.val.Adj v w then
+          C ((-1) ^ M.val.edgeSet.ncard) * X ^ (Nat.card V - 2 * M.val.edgeSet.ncard)
+        else 0) = 0 :=
+      Finset.sum_eq_zero fun w _ ↦ ite_eq_right fun hvw ↦ hv hvw.fst_mem
+    have hle : 2 * M.val.edgeSet.ncard ≤ Nat.card V - 1 := by
+      have hsub : M.val.verts ⊆ ({v}ᶜ : Set V) := Set.subset_compl_singleton_iff.2 hv
+      simpa only [M.property.ncard_verts, hncard] using Set.ncard_le_ncard hsub
+    have hpos := Nat.card_pos (α := V)
+    have hexp : Nat.card V - 2 * M.val.edgeSet.ncard =
+        Nat.card V - 1 - 2 * M.val.edgeSet.ncard + 1 := by omega
+    rw [hzero, add_zero, ite_eq_left hv, hexp, pow_succ]
+    ring
 
 /-! ### Small graphs -/
 
